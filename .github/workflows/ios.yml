@@ -1,0 +1,48 @@
+name: Atlas iPhone test
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check source and generate project
+        run: |
+          xcodebuild -version
+          node --check App/Theme.js
+          node tests/layout.cjs
+          plutil -lint App/Info.plist
+          python3 prepare.py
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Compile for physical iPhone
+        run: |
+          xcodebuild -project AtlasMobile.xcodeproj -scheme AtlasMobile \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Verify and archive unsigned application
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/AtlasMobile.app Payload/
+          app=Payload/AtlasMobile.app
+          test -x "$app/AtlasMobile"
+          test -s "$app/Theme.js"
+          xcrun lipo -verify_arch arm64 "$app/AtlasMobile"
+          plutil -lint "$app/Info.plist"
+          ditto -c -k --keepParent Payload Atlas-0.1.0-unsigned.ipa
+          unzip -t Atlas-0.1.0-unsigned.ipa
+          shasum -a 256 Atlas-0.1.0-unsigned.ipa > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Atlas-iPhone-unsigned
+          path: |
+            Atlas-0.1.0-unsigned.ipa
+            SHA256SUMS
+          if-no-files-found: error
